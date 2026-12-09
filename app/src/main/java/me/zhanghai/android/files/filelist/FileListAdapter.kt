@@ -51,7 +51,7 @@ import java.util.Locale
 
 class FileListAdapter(
     private val listener: Listener
-) : AnimatedListAdapter<FileItem, FileListAdapter.ViewHolder>(CALLBACK), PopupTextProvider {
+) : AnimatedListAdapter<FileItem, FileListAdapter.ViewHolder>(CALLBACK), PopupTextProvider, HasHeaderMetrics {
     private var isSearching = false
 
     // Notaria: whether the list is shown with date section headers.
@@ -68,6 +68,9 @@ class FileListAdapter(
                 notifyDataSetChanged()
             }
         }
+
+    // Lets the fast scroller account for the date headers.
+    override var headerMetrics: HeaderMetrics? = null
 
     private val childCountCache = android.util.LruCache<Path, Int>(1000)
 
@@ -268,7 +271,9 @@ class FileListAdapter(
         bindViewHolderAnimation(holder)
         holder.itemLayout.apply {
             setOnClickListener {
-                if (selectedFiles.isEmpty()) {
+                // Folders always open on a tap, so you can travel between folders while
+                // selecting; their check box (the icon) is what selects them.
+                if (selectedFiles.isEmpty() || isDirectory) {
                     listener.openFile(file)
                 } else {
                     selectFile(file)

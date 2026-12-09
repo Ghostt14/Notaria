@@ -50,12 +50,17 @@ object TrashManager {
         trashDir.mkdirs()
         infoDir.mkdirs()
         val target = uniqueTarget(source.name)
+        val originalModified = source.lastModified()
         if (!source.renameTo(target)) {
             return false
         }
+        // Newest deletions first in the Trash; the original date is restored with the file.
+        target.setLastModified(System.currentTimeMillis())
         val info = JSONObject()
             .put("originalPath", source.path)
+            .put("originalModified", originalModified)
             .put("deletedAt", System.currentTimeMillis())
+        scanForMediaStore(source.path)
         File(infoDir, target.name + ".json").writeText(info.toString())
         return true
     }
@@ -82,8 +87,22 @@ object TrashManager {
         if (!stored.renameTo(target)) {
             return null
         }
+        runCatching {
+            val modified = JSONObject(infoFile.readText()).getLong("originalModified")
+            if (modified > 0) target.setLastModified(modified)
+        }
         infoFile.delete()
+        scanForMediaStore(target.path)
         return target
+    }
+
+    // Tell the gallery and other media apps that a file appeared or disappeared.
+    private fun scanForMediaStore(path: String) {
+        runCatching {
+            android.media.MediaScannerConnection.scanFile(
+                me.zhanghai.android.files.app.application, arrayOf(path), null, null
+            )
+        }
     }
 
     fun deleteForever(stored: File) {

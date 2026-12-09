@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+
+<resources>
+    <!--
+      ~ The preference library applies a theme overlay to the whole activity theme that sets
+      ~ android:scrollbars=vertical for every view created afterwards, which breaks views whose
+      ~ constructors are not ready for it. Applied right after the overlay to cancel that item.
+      -->
+    <style name="ThemeOverlay.Notaria.NoScrollbars" parent="">
+        <item name="android:scrollbars">none</item>
+    </style>
+
+    <style name="TextAppearance.Notaria.CountTitle" parent="TextAppearance.Material3.TitleLarge">
+        <item name="android:textColor">?attr/colorOnSurfaceVariant</item>
+    </style>
+</resources>

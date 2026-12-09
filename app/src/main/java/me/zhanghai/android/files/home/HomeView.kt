@@ -90,6 +90,8 @@ class HomeView(context: Context) : ScrollView(context) {
         MaterialColors.getColor(
             this, com.google.android.material.R.attr.colorSurfaceContainer, 0xFFEFEFF4.toInt()
         )
+    private val surfaceBackground =
+        MaterialColors.getColor(this, com.google.android.material.R.attr.colorSurface, 0xFFFFFFFF.toInt())
     private val onSurface =
         MaterialColors.getColor(
             this, com.google.android.material.R.attr.colorOnSurface, 0xFF1C1B1F.toInt()
@@ -101,9 +103,19 @@ class HomeView(context: Context) : ScrollView(context) {
 
     init {
         isFillViewport = true
-        clipToPadding = false
+        // Content must not scroll underneath the transparent navigation bar (it showed
+        // through as a stray image); pad by the bar's height and clip.
+        clipToPadding = true
+        androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(this) { v, insets ->
+            val bottom = insets.getInsets(
+                androidx.core.view.WindowInsetsCompat.Type.systemBars()
+            ).bottom
+            v.setPadding(v.paddingLeft, v.paddingTop, v.paddingRight, bottom)
+            insets
+        }
         addView(content)
         // Order: recent files, categories, NAS / cloud (only when connected), usage.
+        setBackgroundColor(surfaceBackground)
         content.addView(buildRecentSection(), cardParams())
         content.addView(buildQuickAccessCard(), cardParams())
         networkCard = buildNetworkCard().also { it.visibility = View.GONE }

@@ -18,10 +18,24 @@ import me.zhanghai.android.files.R
 import me.zhanghai.android.files.file.FileItem
 import java.util.Calendar
 
+/** Extra rows of height drawn by an item decoration (the date headers) in a list. */
+interface HeaderMetrics {
+    val headerHeightPx: Int
+
+    /** How many headers sit above the item at [position] (not counting its own). */
+    fun headersBefore(position: Int): Int
+
+    fun totalHeaders(): Int
+}
+
+interface HasHeaderMetrics {
+    val headerMetrics: HeaderMetrics?
+}
+
 class DateHeaderDecoration(
     private val context: Context,
     private val adapter: FileListAdapter
-) : RecyclerView.ItemDecoration() {
+) : RecyclerView.ItemDecoration(), HeaderMetrics {
     private val density = context.resources.displayMetrics.density
     private val headerHeight = (44 * density).toInt()
     private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -70,6 +84,46 @@ class DateHeaderDecoration(
             time >= startOfMonth -> 2
             else -> 3
         }
+    }
+
+    // headersBefore(i) = number of group starts among items [0, i); cached per list.
+    private var cachedList: List<FileItem>? = null
+    private var prefix = IntArray(1)
+
+    private fun ensureCache() {
+        if (!adapter.isGroupedByDate) {
+            cachedList = null
+            prefix = IntArray(1)
+            return
+        }
+        val list = adapter.list
+        if (list === cachedList) {
+            return
+        }
+        val counts = IntArray(list.size + 1)
+        var count = 0
+        for (i in list.indices) {
+            counts[i] = count
+            if (i == 0 || groupOf(list[i]) != groupOf(list[i - 1])) {
+                count++
+            }
+        }
+        counts[list.size] = count
+        prefix = counts
+        cachedList = list
+    }
+
+    override val headerHeightPx: Int
+        get() = headerHeight
+
+    override fun headersBefore(position: Int): Int {
+        ensureCache()
+        return prefix[position.coerceIn(0, prefix.size - 1)]
+    }
+
+    override fun totalHeaders(): Int {
+        ensureCache()
+        return prefix[prefix.size - 1]
     }
 
     private fun isGroupStart(position: Int): Boolean {

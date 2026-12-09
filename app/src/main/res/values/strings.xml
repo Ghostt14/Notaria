@@ -884,4 +884,6 @@
     <string name="file_list_chip_date">Date</string>
     <string name="file_list_chip_list">List</string>
     <string name="file_list_chip_grid">Grid</string>
+    <string name="file_list_deselect_all">Deselect all</string>
+    <string name="file_list_extract_choose_folder">Choose folder…</string>
 </resources>

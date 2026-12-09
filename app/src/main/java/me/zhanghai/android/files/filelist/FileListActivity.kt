@@ -103,6 +103,18 @@ class FileListActivity : AppActivity() {
             selectedTabIndex = state.selectedTabIndex
             // The tab fragments themselves are restored by the fragment manager, with only the
             // selected one attached; it rebinds the tab bar itself when its view is recreated.
+            // After a restore only the selected tab may run; the others stay hidden.
+            supportFragmentManager.commitNow {
+                tabs.forEachIndexed { index, tab ->
+                    val fragment = findTabFragment(tab.id) ?: return@forEachIndexed
+                    if (index == selectedTabIndex) {
+                        show(fragment)
+                        setMaxLifecycle(fragment, androidx.lifecycle.Lifecycle.State.RESUMED)
+                    } else {
+                        hideTab(this, fragment)
+                    }
+                }
+            }
             currentFragment?.let { observeCurrentPath(it) }
             updateTabState()
         }
@@ -185,13 +197,20 @@ class FileListActivity : AppActivity() {
         val oldFragment = currentFragment
         stopObservingCurrentPath()
         supportFragmentManager.commitNow {
-            oldFragment?.let { detach(it) }
+            oldFragment?.let { hideTab(this, it) }
             add(R.id.tabFragmentContainer, fragment, getTabFragmentTag(tabInfo.id))
         }
         tabs += tabInfo
         selectedTabIndex = tabs.lastIndex
         observeCurrentPath(fragment)
         updateTabState()
+    }
+
+    // Hidden tabs keep their views (so switching back is instant) but are stopped, so they
+    // don't react to Back or keep updating.
+    private fun hideTab(transaction: androidx.fragment.app.FragmentTransaction, fragment: FileListFragment) {
+        transaction.hide(fragment)
+        transaction.setMaxLifecycle(fragment, androidx.lifecycle.Lifecycle.State.CREATED)
     }
 
     private fun selectTab(index: Int) {
@@ -203,8 +222,9 @@ class FileListActivity : AppActivity() {
         selectedTabIndex = index
         val fragment = findTabFragment(tabs[index].id)!!
         supportFragmentManager.commitNow {
-            oldFragment?.let { detach(it) }
-            attach(fragment)
+            oldFragment?.let { hideTab(this, it) }
+            show(fragment)
+            setMaxLifecycle(fragment, androidx.lifecycle.Lifecycle.State.RESUMED)
         }
         observeCurrentPath(fragment)
         updateTabState()

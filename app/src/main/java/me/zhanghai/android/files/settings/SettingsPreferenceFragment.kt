@@ -18,6 +18,33 @@ import me.zhanghai.android.files.util.valueCompat
 class SettingsPreferenceFragment : PreferenceFragmentCompat() {
     private lateinit var localePreference: LocalePreference
 
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        // See ThemeOverlay.Notaria.NoScrollbars.
+        requireContext().theme.applyStyle(R.style.ThemeOverlay_Notaria_NoScrollbars, true)
+    }
+
+    override fun onViewCreated(view: android.view.View, savedInstanceState: Bundle?) {
+        super.onViewCreated(view, savedInstanceState)
+
+        // Version / GitHub / License at the bottom must not hide under the navigation bar.
+        listView?.let { list ->
+            list.clipToPadding = false
+            androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(list) { v, insets ->
+                val bottom = insets.getInsets(
+                    androidx.core.view.WindowInsetsCompat.Type.systemBars()
+                ).bottom
+                v.setPadding(
+                    v.paddingLeft, v.paddingTop, v.paddingRight,
+                    bottom + (24 * v.resources.displayMetrics.density).toInt()
+                )
+                insets
+            }
+            androidx.core.view.ViewCompat.requestApplyInsets(list)
+        }
+    }
+
     override fun onCreatePreferencesFix(savedInstanceState: Bundle?, rootKey: String?) {
         addPreferencesFromResource(R.xml.settings)
 

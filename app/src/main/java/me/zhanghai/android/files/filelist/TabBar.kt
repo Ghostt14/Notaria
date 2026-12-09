@@ -129,7 +129,12 @@ class FileTabBar @JvmOverloads constructor(
                 binding.closeButton.isVisible = items.size > 1
                 binding.closeButton.setOnClickListener {
                     binding.closeButton.isEnabled = false
-                    animateClose(binding.root) { onClose(item.id) }
+                    if (item.isSelected) {
+                        // The tab you are on closes at once, switching to its neighbor.
+                        onClose(item.id)
+                    } else {
+                        animateClose(binding.root) { onClose(item.id) }
+                    }
                 }
                 binding.root.setOnClickListener { onSelect(item.id) }
                 binding.root.setOnLongClickListener { beginDrag(it, item.id) }

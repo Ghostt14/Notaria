@@ -64,3 +64,8 @@
 -keepclassmembers class androidx.appcompat.widget.ActionMenuView {
     public void setExpandedActionViewsExclusive(boolean);
 }
+
+# Notaria: the speed dial label shadow is applied through reflection.
+-keepclassmembers class com.leinardi.android.speeddial.FabWithLabelView {
+    public *** getLabelBackground();
+}

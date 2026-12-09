@@ -781,4 +781,6 @@
     <string name="file_list_chip_date">Fecha</string>
     <string name="file_list_chip_list">Lista</string>
     <string name="file_list_chip_grid">Cuadrícula</string>
+    <string name="file_list_deselect_all">Deseleccionar todo</string>
+    <string name="file_list_extract_choose_folder">Elegir carpeta…</string>
 </resources>

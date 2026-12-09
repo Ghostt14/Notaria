@@ -259,6 +259,29 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         activity.setTitle(R.string.file_list_title)
         activity.setSupportActionBar(binding.toolbar)
         overlayActionMode = OverlayToolbarActionMode(binding.overlayToolbar, binding.toolbar)
+        // A soft fade at the top of the list, so rows dissolve under the tab strip instead of
+        // meeting it in a hard line.
+        binding.contentLayout.addView(
+            View(requireContext()).also {
+                val surface = com.google.android.material.color.MaterialColors.getColor(
+                    binding.contentLayout, com.google.android.material.R.attr.colorSurface,
+                    android.graphics.Color.WHITE
+                )
+                // Solid at the top, easing out over several steps so no edge is visible.
+                fun withAlpha(alpha: Int) = (surface and 0x00FFFFFF) or (alpha shl 24)
+                it.background = android.graphics.drawable.GradientDrawable(
+                    android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
+                    intArrayOf(withAlpha(255), withAlpha(235), withAlpha(170), withAlpha(80), 0)
+                )
+                it.isClickable = false
+                it.isFocusable = false
+            },
+            android.widget.FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                (44 * resources.displayMetrics.density).toInt(),
+                android.view.Gravity.TOP
+            )
+        )
         homeView = HomeView(requireContext()).also {
             it.setBackgroundColor(
                 com.google.android.material.color.MaterialColors.getColor(
@@ -314,7 +337,9 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         binding.recyclerView.layoutManager = layoutManager
         adapter = FileListAdapter(this)
         binding.recyclerView.adapter = adapter
-        binding.recyclerView.addItemDecoration(DateHeaderDecoration(requireContext(), adapter))
+        val dateHeaders = DateHeaderDecoration(requireContext(), adapter)
+        adapter.headerMetrics = dateHeaders
+        binding.recyclerView.addItemDecoration(dateHeaders)
         // Keep more rows around so dragging the fast-scroll thumb binds fewer new rows.
         binding.recyclerView.setItemViewCacheSize(20)
         binding.recyclerView.recycledViewPool.setMaxRecycledViews(0, 30)
@@ -322,7 +347,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         binding.recyclerView.setOnApplyWindowInsetsListener(
             ScrollingViewOnApplyWindowInsetsListener(binding.recyclerView, fastScroller)
         )
-        binding.speedDialView.inflate(R.menu.file_list_speed_dial)
+        addSpeedDialItems()
         binding.speedDialView.setOnActionSelectedListener {
             when (it.id) {
                 R.id.action_create_file -> showCreateFileDialog()
@@ -338,26 +363,34 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         addOnBackPressedCallback(
             object : OnBackPressedCallback(false) {
                 override fun handleOnBackPressed() {
+                    if (viewModel.isSettings) {
+                        // Back from Settings returns to wherever you were.
+                        viewModel.isSettings = false
+                        return
+                    }
                     if (!viewModel.navigateUp()) {
-                        // Nothing left to go back to in this folder trail: return to Home.
-                        showHome()
+                        when {
+                            viewModel.selectedFiles.isNotEmpty() -> viewModel.clearSelectedFiles()
+                            bottomActionMode.isActive -> bottomActionMode.finish()
+                            // Nothing left to go back to in this folder trail: return to Home.
+                            else -> showHome()
+                        }
                     }
                 }
             }
                 .also { callback ->
                     val update = {
-                        callback.isEnabled =
-                            (viewModel.canNavigateUpBreadcrumb || viewModel.cameFromHome) &&
-                                !viewModel.isHome && !viewModel.isSettings
+                        callback.isEnabled = viewModel.isSettings ||
+                            ((viewModel.canNavigateUpBreadcrumb || viewModel.cameFromHome ||
+                                viewModel.selectedFiles.isNotEmpty()) && !viewModel.isHome)
                     }
                     viewModel.breadcrumbLiveData.observe(viewLifecycleOwner) { update() }
                     viewModel.isHomeLiveData.observe(viewLifecycleOwner) { update() }
                     viewModel.isSettingsLiveData.observe(viewLifecycleOwner) { update() }
+                    viewModel.selectedFilesLiveData.observe(viewLifecycleOwner) { update() }
                 }
         )
         addOnBackPressedCallback(overlayActionMode.onBackPressedCallback)
-        // Back clears the selection pill or cancels a pending paste.
-        addOnBackPressedCallback(bottomActionMode.onBackPressedCallback)
         addOnBackPressedCallback(SpeedDialViewOnBackPressedCallback(binding.speedDialView))
         binding.drawerLayout?.let {
             addOnBackPressedCallback(DrawerLayoutOnBackPressedCallback(it))
@@ -479,6 +512,25 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         startActivitySafe(Intent.createChooser(intent, null))
     }
 
+    private var lastTitle: String? = null
+
+    // Files: just the number of items, in big letters. Home and Settings show their names.
+    private fun updateToolbarTitle() {
+        if (!this::binding.isInitialized) {
+            return
+        }
+        binding.toolbar.setTitleTextAppearance(
+            requireContext(), R.style.TextAppearance_Notaria_CountTitle
+        )
+        val title = when {
+            viewModel.isSettings -> getString(R.string.settings_title)
+            viewModel.isHome -> getString(R.string.home_title)
+            else -> lastTitle ?: ""
+        }
+        requireActivity().title = title
+        binding.toolbar.title = title
+    }
+
     private fun onSettingsChanged(isSettings: Boolean) {
         // Created only when Settings is first opened, so it can't affect app startup.
         if (isSettings && childFragmentManager.findFragmentById(R.id.settingsContainer) == null) {
@@ -491,9 +543,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         }
         settingsContainer.isVisible = isSettings
         updateSpecialScreen()
-        requireActivity().setTitle(
-            if (isSettings) R.string.settings_title else R.string.file_list_title
-        )
+        updateToolbarTitle()
     }
 
     private fun updateSpecialScreen() {
@@ -505,6 +555,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
     }
 
     private fun onHomeChanged(isHome: Boolean) {
+        updateToolbarTitle()
         homeView.isVisible = isHome
         binding.breadcrumbBar.isVisible = !isHome
         binding.speedDialView.isVisible = !isHome
@@ -604,6 +655,40 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
                     }
                 }
             }
+        }
+    }
+
+    // The "+" menu: solid, high-contrast labels and buttons so they stay readable over the list
+    // (there is no dimming overlay behind them).
+    private fun addSpeedDialItems() {
+        fun color(attr: Int, fallback: Long) = com.google.android.material.color.MaterialColors
+            .getColor(binding.speedDialView, attr, fallback.toInt())
+        val labelBackground =
+            color(com.google.android.material.R.attr.colorSurfaceContainerHighest, 0xFFE6E0E9)
+        val labelText = color(com.google.android.material.R.attr.colorOnSurface, 0xFF1D1B20)
+        val buttonBackground =
+            color(com.google.android.material.R.attr.colorPrimaryContainer, 0xFFEADDFF)
+        val buttonIcon =
+            color(com.google.android.material.R.attr.colorOnPrimaryContainer, 0xFF21005D)
+        listOf(
+            Triple(
+                R.id.action_create_directory, R.drawable.directory_icon_white_24dp,
+                R.string.file_list_action_create_directory
+            ),
+            Triple(
+                R.id.action_create_file, R.drawable.file_icon_white_24dp,
+                R.string.file_list_action_create_file
+            )
+        ).forEach { (id, icon, label) ->
+            binding.speedDialView.addActionItem(
+                com.leinardi.android.speeddial.SpeedDialActionItem.Builder(id, icon)
+                    .setLabel(getString(label))
+                    .setLabelColor(labelText)
+                    .setLabelBackgroundColor(labelBackground)
+                    .setFabBackgroundColor(buttonBackground)
+                    .setFabImageTintColor(buttonIcon)
+                    .create()
+            )
         }
     }
 
@@ -786,9 +871,14 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         val isSearching = viewModel.searchState.isSearching
         when {
             stateful is Failure -> binding.toolbar.setSubtitle(R.string.error)
-            stateful is Loading && !isSearching -> binding.toolbar.setSubtitle(R.string.loading)
-            else -> binding.toolbar.subtitle = getSubtitle(files!!)
+            // No "loading" text under the title.
+            stateful is Loading && !isSearching -> binding.toolbar.subtitle = null
+            else -> {
+                lastTitle = getSubtitle(files!!)
+                binding.toolbar.subtitle = null
+            }
         }
+        updateToolbarTitle()
         val hasFiles = !files.isNullOrEmpty()
         binding.swipeRefreshLayout.isRefreshing = stateful is Loading && (hasFiles || isSearching)
         binding.progress.fadeToVisibilityUnsafe(stateful is Loading && !(hasFiles || isSearching))
@@ -1103,7 +1193,9 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
                 overlayActionMode.finish()
             }
             if (bottomShowsSelection && bottomActionMode.isActive) {
-                bottomActionMode.finish()
+                // A running hide animation would otherwise swallow the paste bar that is shown
+                // again right after this, so skip it when something is waiting to be pasted.
+                bottomActionMode.finish(viewModel.pasteState.files.isEmpty())
             }
             return
         }
@@ -1181,6 +1273,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         }
         binding.bottomCreateFileNameEdit.isVisible = false
         binding.bottomToolbar.setOnClickListener(null)
+        applyBottomBarInsets()
         bottomActionMode.setMenuResource(R.menu.file_list_select)
         bottomActionMode.title = null
         bottomActionMode.navigationIcon = null
@@ -1205,8 +1298,18 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         menu.findItem(R.id.action_archive).isVisible =
             files.size > 1 && !isCurrentPathReadOnly && !inTrash
         menu.findItem(R.id.action_extract).isVisible =
-            !inTrash && files.all { it.isArchiveFile }
-        menu.findItem(R.id.action_select_all).isVisible = !allSelected
+            !inTrash && files.all { it.isExtractableArchive }
+        menu.findItem(R.id.action_select_all).apply {
+            isVisible = true
+            setIcon(
+                if (allSelected) {
+                    R.drawable.deselect_all_icon_control_normal_24dp
+                } else {
+                    R.drawable.select_all_icon_control_normal_24dp
+                }
+            )
+            setTitle(if (allSelected) R.string.file_list_deselect_all else R.string.select_all)
+        }
         // Pill content stays centered and only as wide as its buttons.
         binding.bottomToolbar.layoutParams = (binding.bottomToolbar.layoutParams as
             android.widget.FrameLayout.LayoutParams).also {
@@ -1215,6 +1318,13 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         }
         binding.bottomToolbar.minimumWidth =
             (260 * resources.displayMetrics.density).toInt()
+        // One archive selected: show the extract card instead of the pill.
+        val onlyFile = files.singleOrNull()
+        if (onlyFile != null && onlyFile.isExtractableArchive && !inTrash) {
+            showExtractCard(onlyFile)
+        } else {
+            hideExtractCard()
+        }
         if (!bottomActionMode.isActive) {
             bottomActionMode.start(object : ToolbarActionMode.Callback {
                 override fun onToolbarActionModeMenuItemClicked(
@@ -1227,10 +1337,15 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
                         return
                     }
                     bottomShowsSelection = false
+                    hideExtractCard()
                     viewModel.clearSelectedFiles()
+                    // Restore a pending paste bar on the next frame, after the selection bar's
+                    // hide has fully settled.
                     updateBottomToolbar()
+                    binding.bottomBarLayout.post { if (isAdded) updateBottomToolbar() }
                 }
             })
+            bottomActionMode.onBackPressedCallback.isEnabled = false
         }
     }
 
@@ -1362,6 +1477,142 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
             .show()
     }
 
+    private var extractCard: android.widget.LinearLayout? = null
+
+    // Keeps the bottom pill / extract card clear of the system navigation bar even when the bar
+    // layout did not already account for it (edge-to-edge on newer Android versions).
+    private fun applyBottomBarInsets() {
+        if (!this::binding.isInitialized) {
+            return
+        }
+        val bar = binding.bottomBarLayout
+        val navigation = androidx.core.view.ViewCompat.getRootWindowInsets(bar)
+            ?.getInsets(androidx.core.view.WindowInsetsCompat.Type.systemBars())?.bottom ?: 0
+        val barMargin = (bar.layoutParams as? ViewGroup.MarginLayoutParams)?.bottomMargin ?: 0
+        val alreadyApplied = bar.paddingBottom + barMargin
+        val margin = (12 * resources.displayMetrics.density).toInt() +
+            (navigation - alreadyApplied).coerceAtLeast(0)
+        listOfNotNull<View>(binding.bottomToolbar, extractCard).forEach { view ->
+            val params = view.layoutParams as? ViewGroup.MarginLayoutParams ?: return@forEach
+            if (params.bottomMargin != margin) {
+                params.bottomMargin = margin
+                view.layoutParams = params
+            }
+        }
+        // Insets may not be available yet when the bar is first shown.
+        if (navigation == 0) {
+            bar.post { if (isAdded) applyBottomBarInsets() }
+        }
+    }
+
+    private fun hideExtractCard() {
+        extractCard?.isVisible = false
+        if (this::binding.isInitialized) {
+            binding.bottomToolbar.isVisible = true
+        }
+    }
+
+    // The extract card: the archive's name and size, with "Extract here" and "Choose folder…".
+    private fun showExtractCard(file: FileItem) {
+        val context = requireContext()
+        val density = resources.displayMetrics.density
+        fun dp(value: Int) = (value * density).toInt()
+        val card = extractCard ?: android.widget.LinearLayout(context).also { created ->
+            created.orientation = android.widget.LinearLayout.VERTICAL
+            created.setPadding(dp(16), dp(14), dp(16), dp(14))
+            created.elevation = 6 * density
+            created.background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(
+                    com.google.android.material.color.MaterialColors.getColor(
+                        binding.bottomBarLayout,
+                        com.google.android.material.R.attr.colorSurfaceContainer,
+                        android.graphics.Color.LTGRAY
+                    )
+                )
+                cornerRadius = 24 * density
+            }
+            binding.bottomBarLayout.addView(
+                created,
+                android.widget.FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    setMargins(dp(12), dp(12), dp(12), dp(12))
+                    gravity = android.view.Gravity.BOTTOM
+                }
+            )
+            extractCard = created
+        }
+        card.removeAllViews()
+        val header = android.widget.LinearLayout(context).apply {
+            orientation = android.widget.LinearLayout.HORIZONTAL
+            gravity = android.view.Gravity.CENTER_VERTICAL
+        }
+        header.addView(android.widget.ImageView(context).apply {
+            setImageResource(R.drawable.file_icon_white_24dp)
+            imageTintList = android.content.res.ColorStateList.valueOf(
+                com.google.android.material.color.MaterialColors.getColor(
+                    binding.bottomBarLayout, androidx.appcompat.R.attr.colorPrimary,
+                    android.graphics.Color.DKGRAY
+                )
+            )
+        }, android.widget.LinearLayout.LayoutParams(dp(28), dp(28)).apply { marginEnd = dp(12) })
+        val texts = android.widget.LinearLayout(context).apply {
+            orientation = android.widget.LinearLayout.VERTICAL
+        }
+        texts.addView(android.widget.TextView(context).apply {
+            text = file.name
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.MIDDLE
+            setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_TitleMedium)
+        })
+        texts.addView(android.widget.TextView(context).apply {
+            text = android.text.format.Formatter.formatFileSize(context, file.attributes.size())
+            setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_BodySmall)
+        })
+        header.addView(texts, android.widget.LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        header.addView(android.widget.ImageButton(context).apply {
+            setImageResource(R.drawable.close_icon_control_normal_24dp)
+            setBackgroundResource(
+                android.util.TypedValue().also {
+                    context.theme.resolveAttribute(
+                        android.R.attr.selectableItemBackgroundBorderless, it, true
+                    )
+                }.resourceId
+            )
+            contentDescription = getString(android.R.string.cancel)
+            setOnClickListener { viewModel.clearSelectedFiles() }
+        })
+        card.addView(header)
+        val buttons = android.widget.LinearLayout(context).apply {
+            orientation = android.widget.LinearLayout.HORIZONTAL
+            setPadding(0, dp(12), 0, 0)
+        }
+        buttons.addView(com.google.android.material.button.MaterialButton(context).apply {
+            setText(R.string.file_list_paste_action_extract_here)
+            isAllCaps = false
+            setOnClickListener {
+                extractFiles(viewModel.selectedFiles)
+                pasteIfPossible()
+            }
+        }, android.widget.LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            .apply { marginEnd = dp(8) })
+        buttons.addView(
+            com.google.android.material.button.MaterialButton(
+                context, null, com.google.android.material.R.attr.materialButtonOutlinedStyle
+            ).apply {
+                setText(R.string.file_list_extract_choose_folder)
+                isAllCaps = false
+                // Extracts into the folder you paste into: browse there, then tap Paste.
+                setOnClickListener { extractFiles(viewModel.selectedFiles) }
+            },
+            android.widget.LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        )
+        card.addView(buttons)
+        card.isVisible = true
+        binding.bottomToolbar.isVisible = false
+        applyBottomBarInsets()
+    }
+
     private fun restoreSelectedFiles() {
         val files = viewModel.selectedFiles
         val restored = files.count { TrashManager.restore(java.io.File(it.path.toString())) != null }
@@ -1415,7 +1666,11 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
                 true
             }
             R.id.action_select_all -> {
-                selectAllFiles()
+                if (viewModel.selectedFiles.size >= adapter.itemCount) {
+                    viewModel.clearSelectedFiles()
+                } else {
+                    selectAllFiles()
+                }
                 true
             }
             else -> false
@@ -1513,6 +1768,8 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
         if (bottomShowsSelection) {
             return
         }
+        hideExtractCard()
+        applyBottomBarInsets()
         val pickOptions = viewModel.pickOptions
         if (pickOptions != null) {
             bottomActionMode.setMenuResource(R.menu.file_list_pick_bottom)
@@ -1601,6 +1858,7 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
                     onBottomActionModeFinished()
                 }
             })
+            bottomActionMode.onBackPressedCallback.isEnabled = false
         }
     }
 
@@ -1666,10 +1924,6 @@ class FileListFragment : Fragment(), BreadcrumbLayout.Listener, FileListAdapter.
             }
             R.id.action_paste -> {
                 pasteFiles(currentPath)
-                true
-            }
-            R.id.action_create_directory_paste -> {
-                copyPasteFilesToSystemClipboard()
                 true
             }
             R.id.action_cancel_paste -> {

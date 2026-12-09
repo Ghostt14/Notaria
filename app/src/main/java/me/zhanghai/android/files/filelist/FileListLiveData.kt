@@ -61,12 +61,20 @@ class FileListLiveData(private val path: Path) : CloseableLiveData<Stateful<List
         }
     }
 
-    private fun onChangeObserved() {
+    // Copying a folder produces hundreds of change events; reloading for each one kept the
+    // list in a constant "loading" state, so changes are coalesced into one reload.
+    private val handler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val reloadRunnable = Runnable {
         if (hasActiveObservers()) {
             loadValue()
         } else {
             isChangedWhileInactive = true
         }
+    }
+
+    private fun onChangeObserved() {
+        handler.removeCallbacks(reloadRunnable)
+        handler.postDelayed(reloadRunnable, 300)
     }
 
     override fun onActive() {
@@ -77,6 +85,7 @@ class FileListLiveData(private val path: Path) : CloseableLiveData<Stateful<List
     }
 
     override fun close() {
+        handler.removeCallbacks(reloadRunnable)
         observer.close()
         future?.cancel(true)
     }

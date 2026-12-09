@@ -10,5 +10,10 @@ import me.zhanghai.android.fastscroll.FastScroller
 import me.zhanghai.android.fastscroll.FastScrollerBuilder
 
 object ThemedFastScroller {
-    fun create(view: ViewGroup): FastScroller = FastScrollerBuilder(view).useMd2Style().build()
+    fun create(view: ViewGroup): FastScroller = FastScrollerBuilder(view).useMd2Style().also {
+            // Notaria: steadier thumb with the date headers (see SteadyRecyclerViewHelper).
+            if (view is androidx.recyclerview.widget.RecyclerView) {
+                it.setViewHelper(SteadyRecyclerViewHelper(view, null))
+            }
+        }.build()
 }

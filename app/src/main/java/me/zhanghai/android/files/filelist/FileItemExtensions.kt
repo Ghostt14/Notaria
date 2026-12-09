@@ -49,6 +49,13 @@ fun FileItem.getMimeTypeName(context: Context): String {
 val FileItem.isArchiveFile: Boolean
     get() = path.isArchiveFile(mimeType)
 
+// Archives that can really be extracted: not APKs and other app packages, which are zip files
+// underneath but are meant to be installed.
+val FileItem.isExtractableArchive: Boolean
+    get() = isArchiveFile && path.fileName?.toString()?.lowercase()?.let { name ->
+        listOf(".apk", ".apks", ".xapk", ".apkm", ".aab", ".jar").none { name.endsWith(it) }
+    } ?: false
+
 val FileItem.isListable: Boolean
     get() = attributes.isDirectory || isArchiveFile
 
